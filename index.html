@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#172037" />
+    <meta name="description" content="A drifting, living painting inside Monet's water-lily world at Giverny." />
+    <title>Giverny — Water, in motion</title>
+    <link rel="stylesheet" href="./src/style.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <main id="experience" aria-label="A drifting painting at Giverny">
+      <div id="stage"></div>
+      <div class="film-grain" aria-hidden="true"></div>
+      <div class="edge-vignette" aria-hidden="true"></div>
+
+      <button id="reveal" class="reveal" type="button" aria-label="Show controls" title="Show controls">
+        <span></span><span></span><span></span>
+      </button>
+
+      <section id="hud" class="hud" aria-label="Painting controls" aria-hidden="true">
+        <div class="preset-rail" role="group" aria-label="Views">
+          <button class="preset active" data-preset="opening" type="button">Canvas</button>
+          <button class="preset" data-preset="blossoms" type="button">Blossoms</button>
+          <button class="preset" data-preset="willow" type="button">Willow</button>
+          <button class="preset" data-preset="bridge" type="button">Bridge</button>
+          <button class="preset" data-preset="sunset" type="button">Sunset</button>
+          <button class="preset" data-preset="mist" type="button">Mist</button>
+        </div>
+
+        <div class="control-dock">
+          <div class="cycle-control control-block">
+            <div class="control-heading">
+              <span class="eyebrow">The light, turning</span>
+              <span id="phase-name" class="phase-name">Morning</span>
+            </div>
+            <input id="cycle" class="range cycle-range" type="range" min="0" max="1" step="0.001" value="0.21" aria-label="Light cycle position" />
+            <div class="cycle-ticks" aria-hidden="true"><span>Mist</span><span>Morning</span><span>Gold</span><span>Ember</span><span>Blue</span></div>
+          </div>
+
+          <div class="divider" aria-hidden="true"></div>
+
+          <label class="control-block speed-control">
+            <span class="eyebrow">Drift</span>
+            <span class="value-row"><span>Still</span><span id="speed-value">0.8</span></span>
+            <input id="speed" class="range" type="range" min="0" max="2" step="0.05" value="0.8" aria-label="Drift speed" />
+          </label>
+
+          <label class="select-control control-block">
+            <span class="eyebrow">Quality</span>
+            <select id="quality" aria-label="Rendering quality">
+              <option value="high">Fine</option>
+              <option value="balanced" selected>Balanced</option>
+              <option value="light">Light</option>
+            </select>
+          </label>
+
+          <div class="action-group">
+            <button id="touch" class="action-button" type="button" aria-label="Change brush size" title="Fine / bold brush">Fine touch</button>
+            <button id="rudder" class="action-button" type="button" aria-pressed="false">Rudder</button>
+            <button id="flight" class="action-button" type="button" aria-pressed="false">Flight</button>
+            <button id="photo" class="action-button photo-button" type="button" aria-pressed="false">Photo</button>
+            <button id="reset" class="icon-button" type="button" aria-label="Return to opening canvas" title="Return to opening canvas">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 11.4a7.5 7.5 0 1 1 1.8 5.6M4.5 5.5v5.9h5.9" /></svg>
+            </button>
+          </div>
+        </div>
+        <div id="hint" class="hint">A / D steer · F flight · H hide</div>
+      </section>
+
+      <div id="loading" class="loading" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div id="error" class="error" hidden></div>
+    </main>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
