@@ -131,6 +131,8 @@ let renderer, scene, camera, clock;
 let waterLOD;
 let allPaintClouds = [];
 let dynamicClouds = [];
+const depthRevealObjects = [];
+let depthRevealed = false;
 let padBaseMesh;
 let padRecords = [];
 let padPaintCloud;
@@ -197,6 +199,25 @@ const WORLD_UP = new THREE.Vector3(0, 1, 0);
 const GROUND_QUATERNION = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
 const SIDE_LEFT_QUATERNION = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI / 2, 0));
 const SIDE_RIGHT_QUATERNION = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -Math.PI / 2, 0));
+
+function registerDepthReveal(object) {
+  object.visible = false;
+  depthRevealObjects.push(object);
+  return object;
+}
+
+function revealDepthWorld() {
+  if (depthRevealed) return;
+  depthRevealed = true;
+  for (const object of depthRevealObjects) object.visible = true;
+  if (boatGroup) boatGroup.visible = true;
+}
+
+function concealDepthWorld() {
+  depthRevealed = false;
+  for (const object of depthRevealObjects) object.visible = false;
+  if (boatGroup) boatGroup.visible = false;
+}
 
 function mulberry32(seed) {
   return function random() {
@@ -275,7 +296,7 @@ function makePaintMaterial({ transparent = false, opacity = 1, brush = true } = 
       mat2 paintRotation = mat2(cos(paintTurn), -sin(paintTurn), sin(paintTurn), cos(paintTurn));
       transformed.xy = paintRotation * transformed.xy;
       transformed.xy *= uBrushScale;
-      transformed.xy += vec2(sin(paintClock * 1.1), cos(paintClock * 0.87)) * 0.008;
+      transformed.xy += vec2(sin(paintClock * 1.1), cos(paintClock * 0.87)) * 0.026;
       vPaintFlicker = 0.945 + 0.075 * sin(paintClock * 1.31);`,
     );
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -750,11 +771,11 @@ function makeBackdropAndWaterDabs() {
     [-34, 38, 18], [-23, 15, 17], [-8, -7, 17], [10, -30, 18], [25, -53, 17],
     [34, -81, 17], [-31, -51, 17], [8, -115, 20], [42, -147, 19], [-48, -151, 18],
   ];
-  const spacingX = 1.48;
-  const spacingZ = 1.5;
+  const spacingX = 0.9;
+  const spacingZ = 0.88;
   for (let z = -310; z <= 112; z += spacingZ) {
     for (let x = -212; x <= 212; x += spacingX) {
-      if (random() < 0.085) continue;
+      if (random() < 0.09) continue;
       const px = x + rand(-0.34, 0.34);
       const pz = z + rand(-0.34, 0.34);
       let column = 0;
@@ -780,8 +801,8 @@ function makeBackdropAndWaterDabs() {
       else if (raft > 0.3 && random() < raft * 0.7) swatch = choose([3, 4, 8, 9, 11, 1]);
       else swatch = choose([0, 1, 2, 5, 6, 7, 10, 11]);
       const longStroke = random() < 0.75;
-      const width = longStroke ? rand(0.8, 2.45) : rand(0.62, 1.55);
-      const height = longStroke ? rand(0.25, 0.62) : rand(0.32, 0.8);
+      const width = longStroke ? rand(0.88, 2.75) : rand(0.68, 1.72);
+      const height = longStroke ? rand(0.34, 0.82) : rand(0.4, 0.94);
       const bandTurn = column > 0.5 ? rand(-0.23, 0.23) : rand(-0.39, 0.39);
       items.push({
         x: px,
@@ -1079,6 +1100,7 @@ function makeArchTube(points, radius, color, segments = 72) {
   const mesh = new THREE.Mesh(geometry, material);
   mesh.frustumCulled = false;
   scene.add(mesh);
+  registerDepthReveal(mesh);
   return curve;
 }
 
@@ -1135,9 +1157,11 @@ function makeBanksAndFloweringEdges() {
   const bankBase = new THREE.Mesh(new THREE.BoxGeometry(49, 22, 490), new THREE.MeshBasicMaterial({ color: 0x26373d }));
   bankBase.position.set(-108, 10.3, -113);
   scene.add(bankBase);
+  registerDepthReveal(bankBase);
   const bankBaseRight = bankBase.clone();
   bankBaseRight.position.x = 108;
   scene.add(bankBaseRight);
+  registerDepthReveal(bankBaseRight);
 
   const banks = [];
   for (const side of [-1, 1]) {
@@ -1441,6 +1465,10 @@ function makeWorld() {
   makeFallingPetals(flowers);
   makeWake();
   makeBoat();
+  for (const cloud of [willowCloud, bridgeCloud, wisteriaCloud, bankCloud, irisCloud, poplarCloud, skyCloud, mistCloud, starsSkyCloud, starsWaterCloud, fishCloud, rippleCloud, dragonflyCloud, detachedPetalCloud, wakeCloud]) {
+    if (cloud) registerDepthReveal(cloud.mesh);
+  }
+  registerDepthReveal(boatGroup);
 }
 
 function currentCycle() {
@@ -1594,6 +1622,7 @@ function applyPreset(id) {
     mist: [3, 0, -120],
   };
   if (id === 'opening') {
+    concealDepthWorld();
     routeT = nearestRouteT([0, 0, 34]);
     introAge = 0;
     introActive = true;
@@ -1604,6 +1633,7 @@ function applyPreset(id) {
     setCameraTarget(OPENING_POSITION, OPENING_TARGET);
     return;
   }
+  revealDepthWorld();
   if (id === 'sunset') setCycle(0.69, 12);
   if (id === 'mist') setCycle(0.03, 12);
   if (id === 'blossoms') setCycle(0.23, 5);
@@ -1617,6 +1647,8 @@ function setFlightMode(enabled) {
   $('#flight').classList.toggle('selected', enabled);
   cameraBlend = null;
   if (enabled) {
+    revealDepthWorld();
+    introActive = false;
     const direction = new THREE.Vector3();
     camera.getWorldDirection(direction);
     flightYaw = Math.atan2(-direction.x, -direction.z);
@@ -1677,7 +1709,8 @@ function updateBoatAndCamera(dt) {
       if (introAge < 1.48) {
         setCameraTarget(OPENING_POSITION, OPENING_TARGET);
       } else {
-        if (introAge >= 1.48 && driftSpeed > 0) routeT = mod(routeT + (driftSpeed * dt) / routeLength, 1);
+        revealDepthWorld();
+        if (driftSpeed > 0) routeT = mod(routeT + (driftSpeed * dt) / routeLength, 1);
         rig = routeRig(routeT, elapsed);
         if (boatGroup) {
           boatGroup.position.copy(rig.boatPosition);
@@ -1731,6 +1764,7 @@ function updateWorld(delta) {
       cloud.material.userData.paintUniforms.time.value = elapsed;
     }
     updateColorBuffer(padBaseMesh, padBaseMesh.userData.items, 'pad', cycle, padBaseMesh.count, elapsed);
+    padBaseMesh.material.userData.paintUniforms.time.value = elapsed;
     const skyTone = paletteCache.sky[Math.floor(cycle) % 5][0];
     const nextSky = paletteCache.sky[(Math.floor(cycle) + 1) % 5][0];
     const phase = cycle - Math.floor(cycle);
@@ -1903,6 +1937,7 @@ function initialize() {
     clock = new THREE.Clock();
 
     makeWorld();
+    updateColorBuffer(padBaseMesh, padBaseMesh.userData.items, 'pad', currentCycle(), padBaseMesh.count, 0);
     setCameraTarget(OPENING_POSITION, OPENING_TARGET);
     updatePadMotion(0);
     updateDynamicClouds(0, currentCycle());
