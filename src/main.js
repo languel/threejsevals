@@ -129,6 +129,7 @@ const paletteCache = Object.fromEntries(Object.entries(PALETTES_HEX).map(([role,
 
 let renderer, scene, camera, clock;
 let waterLOD;
+let waterUnderpaintMaterial;
 let allPaintClouds = [];
 let dynamicClouds = [];
 const depthRevealObjects = [];
@@ -292,11 +293,12 @@ function makePaintMaterial({ transparent = false, opacity = 1, brush = true } = 
       '#include <begin_vertex>',
       `#include <begin_vertex>
       float paintClock = uPaintTime * 0.43 + aSeed * 19.17;
-      float paintTurn = sin(paintClock * 0.79) * 0.036;
+      float paintTurn = sin(paintClock * 0.79) * 0.052;
       mat2 paintRotation = mat2(cos(paintTurn), -sin(paintTurn), sin(paintTurn), cos(paintTurn));
       transformed.xy = paintRotation * transformed.xy;
+      transformed.xy *= vec2(1.0 + 0.028 * sin(paintClock), 1.0 + 0.052 * cos(paintClock * 0.83));
       transformed.xy *= uBrushScale;
-      transformed.xy += vec2(sin(paintClock * 1.1), cos(paintClock * 0.87)) * 0.026;
+      transformed.xy += vec2(sin(paintClock * 1.1), cos(paintClock * 0.87)) * 0.042;
       vPaintFlicker = 0.945 + 0.075 * sin(paintClock * 1.31);`,
     );
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -426,9 +428,11 @@ class PaintCloud {
     this.qualityScale = 1;
     this.transformer = options.transformer || null;
     this.alwaysAnimate = !!options.alwaysAnimate;
+    this.hasSway = this.items.some((item) => item.motion === 'sway');
     this.lastCycle = -10;
     this.lastTime = -10;
     this.updateColors(1.05, 0);
+    this.updateTransforms(0, 1.05, true);
     if (options.animated) dynamicClouds.push(this);
     allPaintClouds.push(this);
   }
@@ -437,7 +441,7 @@ class PaintCloud {
     this.qualityScale = factor;
     this.mesh.count = Math.max(0, Math.floor(this.items.length * factor));
     this.updateColors(1.05, elapsed);
-    this.updateTransforms(elapsed, 1.05, true);
+    if (this.transformer || this.hasSway || this.alwaysAnimate) this.updateTransforms(elapsed, 1.05, true);
   }
 
   updateColors(cycle, time = elapsed) {
@@ -448,7 +452,7 @@ class PaintCloud {
   }
 
   updateTransforms(time, cycle, force = false) {
-    if (!this.transformer && !this.alwaysAnimate) return;
+    if (!this.transformer && !this.alwaysAnimate && !this.hasSway && !force) return;
     const count = this.mesh.count;
     for (let i = 0; i < count; i += 1) {
       const item = this.items[i];
@@ -542,6 +546,9 @@ class WaterDabLOD {
         varying float vAngle;
         void main() {
           vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+          float waterPulse = uPaintTime * 0.18 + aSeed * 22.0;
+          mvPosition.x += sin(waterPulse) * 0.055;
+          mvPosition.z += cos(waterPulse * 0.71) * 0.045;
           gl_Position = projectionMatrix * mvPosition;
           float depth = max(-mvPosition.z, 0.8);
           float pixels = aSize * uViewportHeight / (2.0 * tan(uFovY * 0.5) * depth);
@@ -723,6 +730,7 @@ function makeLilyGeometry() {
 function makeWaterPlane() {
   const geometry = new THREE.PlaneGeometry(1000, 1000, 1, 1);
   const material = new THREE.MeshBasicMaterial({ color: 0x182b48, side: THREE.DoubleSide });
+  waterUnderpaintMaterial = material;
   const plane = new THREE.Mesh(geometry, material);
   plane.rotation.x = -Math.PI / 2;
   plane.position.y = -0.12;
@@ -760,7 +768,16 @@ function makeRoute() {
 function makeBackdropAndWaterDabs() {
   makeWaterPlane();
   const items = [];
-  const reflectionColumns = [-74, -42, -7, 30, 67];
+  const reflectionColumns = [
+    { x: -105, width: 11.5, phase: 0.7 },
+    { x: -76, width: 13.2, phase: 1.9 },
+    { x: -47, width: 12.5, phase: 3.1 },
+    { x: -18, width: 11.8, phase: 4.4 },
+    { x: 12, width: 13.6, phase: 2.6 },
+    { x: 43, width: 12.4, phase: 5.2 },
+    { x: 73, width: 14.2, phase: 0.2 },
+    { x: 103, width: 10.8, phase: 3.8 },
+  ];
   const skyClouds = [
     { x: -60, z: -24, rx: 28, rz: 16 },
     { x: 48, z: 5, rx: 33, rz: 18 },
@@ -771,17 +788,21 @@ function makeBackdropAndWaterDabs() {
     [-34, 38, 18], [-23, 15, 17], [-8, -7, 17], [10, -30, 18], [25, -53, 17],
     [34, -81, 17], [-31, -51, 17], [8, -115, 20], [42, -147, 19], [-48, -151, 18],
   ];
-  const spacingX = 0.9;
-  const spacingZ = 0.88;
+  const spacingX = 0.72;
+  const spacingZ = 0.72;
   for (let z = -310; z <= 112; z += spacingZ) {
     for (let x = -212; x <= 212; x += spacingX) {
       if (random() < 0.09) continue;
       const px = x + rand(-0.34, 0.34);
       const pz = z + rand(-0.34, 0.34);
       let column = 0;
-      for (const center of reflectionColumns) {
-        const width = 5.4 + 2.5 * Math.cos((pz + 30) * 0.026);
-        column = Math.max(column, Math.exp(-((px - center) * (px - center)) / (width * width)));
+      for (const reflection of reflectionColumns) {
+        const spine = reflection.x
+          + Math.sin(pz * 0.024 + reflection.phase) * 3.4
+          + Math.sin(pz * 0.061 + reflection.phase * 1.7) * 1.15;
+        const width = reflection.width + 1.8 * Math.cos(pz * 0.029 + reflection.phase);
+        const strength = Math.exp(-((px - spine) * (px - spine)) / (width * width));
+        column = Math.max(column, strength);
       }
       let cloud = 0;
       for (const patch of skyClouds) {
@@ -796,14 +817,20 @@ function makeBackdropAndWaterDabs() {
         raft = Math.max(raft, Math.exp(-(dx * dx + dz * dz) * 1.7));
       }
       let swatch;
-      if (column > 0.42 && random() < column) swatch = choose([0, 2, 5, 7, 10, 11]);
-      else if (cloud > 0.42 && random() < cloud) swatch = choose([3, 4, 8, 9, 11, 5]);
-      else if (raft > 0.3 && random() < raft * 0.7) swatch = choose([3, 4, 8, 9, 11, 1]);
-      else swatch = choose([0, 1, 2, 5, 6, 7, 10, 11]);
-      const longStroke = random() < 0.75;
-      const width = longStroke ? rand(0.88, 2.75) : rand(0.68, 1.72);
-      const height = longStroke ? rand(0.34, 0.82) : rand(0.4, 0.94);
-      const bandTurn = column > 0.5 ? rand(-0.23, 0.23) : rand(-0.39, 0.39);
+      let verticalReflection = false;
+      const strokePick = random();
+      if (column > 0.28 && strokePick < 0.52 + column * 0.38) {
+        verticalReflection = true;
+        swatch = random() < 0.62 ? choose([0, 2, 5, 7, 10]) : choose([1, 3, 4, 6, 9, 11]);
+      } else if (cloud > 0.34 && random() < cloud * 0.94) swatch = choose([3, 4, 6, 8, 9, 11]);
+      else if (raft > 0.3 && random() < raft * 0.78) swatch = choose([1, 2, 3, 4, 6, 8, 9, 11]);
+      else swatch = choose([0, 1, 2, 4, 5, 6, 7, 9, 10, 11]);
+      const longStroke = random() < 0.78;
+      const width = longStroke ? rand(1.15, 3.25) : rand(0.82, 2.05);
+      const height = longStroke ? rand(0.42, 1.05) : rand(0.48, 1.15);
+      const bandTurn = verticalReflection
+        ? Math.PI / 2 + rand(-0.34, 0.34)
+        : rand(-0.52, 0.52);
       items.push({
         x: px,
         y: 0.055 + rand(-0.008, 0.01),
@@ -818,10 +845,64 @@ function makeBackdropAndWaterDabs() {
       });
     }
   }
+
+  // The dark, broken vertical ribbons are inverted willow curtains; they are not a texture
+  // laid over the water, but thousands of individual touches that share the water's LOD.
+  for (const reflection of reflectionColumns.slice(1, -1)) {
+    const strands = 21;
+    for (let strand = 0; strand < strands; strand += 1) {
+      const x0 = reflection.x + rand(-reflection.width * 0.62, reflection.width * 0.62);
+      const z0 = rand(-308, -126);
+      const length = Math.min(rand(88, 270), 108 - z0);
+      const step = rand(0.88, 1.42);
+      const phase = rand(0, Math.PI * 2);
+      for (let z = z0; z < z0 + length; z += step) {
+        if (random() < 0.13) continue;
+        const t = (z - z0) / length;
+        const silhouette = Math.sin(Math.PI * t);
+        const branch = Math.sin(z * 0.024 + phase) * 2.8 + Math.sin(z * 0.061 + phase * 1.7) * 0.85;
+        const x = x0 + branch + rand(-0.42, 0.42);
+        const highlight = random() < 0.27 + silhouette * 0.1;
+        items.push({
+          x,
+          y: 0.064 + rand(-0.004, 0.012),
+          z: z + rand(-0.3, 0.3),
+          w: rand(0.92, 2.75),
+          h: rand(0.34, 0.91),
+          angle: Math.PI / 2 + rand(-0.3, 0.3),
+          plane: 'ground',
+          swatch: highlight ? choose([1, 3, 4, 6, 9, 11]) : choose([0, 2, 5, 7, 10]),
+          tone: rand(0.9, 1.22),
+          seed: random(),
+        });
+      }
+    }
+  }
+
+  // Cloud-light broken into short horizontal strokes, with clear openings between the banks.
+  for (const patch of skyClouds) {
+    for (let i = 0; i < 1500; i += 1) {
+      const a = rand(-1, 1);
+      const b = rand(-1, 1);
+      if (a * a + b * b > 1.45) continue;
+      items.push({
+        x: patch.x + a * patch.rx * 0.86,
+        y: 0.072 + rand(-0.005, 0.014),
+        z: patch.z + b * patch.rz * 0.52,
+        w: rand(1.25, 3.8),
+        h: rand(0.32, 0.88),
+        angle: rand(-0.4, 0.4),
+        plane: 'ground',
+        swatch: choose([3, 4, 6, 8, 9, 11]),
+        tone: rand(0.9, 1.18),
+        seed: random(),
+      });
+    }
+  }
   waterLOD = new WaterDabLOD(items);
 
   const sunPath = [];
-  for (let i = 0; i < 3150; i += 1) {
+  for (let i = 0; i < 7600; i += 1) {
     const t = random();
     const z = -218 + t * 295;
     const centerX = 1.8 * Math.sin(t * 4.2) - 1.4;
@@ -843,7 +924,7 @@ function makeBackdropAndWaterDabs() {
   new PaintCloud('Long reflected light', 'water', sunPath, { geometry: LOZENGE_SOLID, animated: false });
 
   const skyItems = [];
-  const skyDabCount = 14200;
+  const skyDabCount = 62000;
   for (let i = 0; i < skyDabCount; i += 1) {
     const x = rand(-390, 390);
     const y = rand(17, 168);
@@ -854,7 +935,7 @@ function makeBackdropAndWaterDabs() {
     const inCloud = Math.max(cloudA, cloudB, cloudC);
     let swatch = inCloud > 0.24 && random() < inCloud ? choose([3, 4, 8, 9, 10, 11]) : choose([0, 1, 2, 5, 6, 7]);
     if (y < 34) swatch = choose([0, 1, 2, 5, 7]);
-    skyItems.push({ x, y, z, w: rand(1.05, 3.6), h: rand(0.35, 1.25), angle: rand(-0.48, 0.48), plane: 'vertical', swatch, tone: rand(0.78, 1.13), seed: random() });
+    skyItems.push({ x, y, z, w: rand(1.55, 5.4), h: rand(0.55, 1.85), angle: rand(-0.48, 0.48), plane: 'vertical', swatch, tone: rand(0.78, 1.13), seed: random() });
   }
   skyCloud = new PaintCloud('Sky — broken strokes', 'sky', skyItems, { geometry: LOZENGE_FLAT });
 }
@@ -879,12 +960,12 @@ function makePadClusters() {
   const pads = [];
   for (let c = 0; c < clusters.length; c += 1) {
     const cluster = clusters[c];
-    for (let i = 0; i < cluster.n; i += 1) {
+    for (let i = 0; i < Math.round(cluster.n * 1.28); i += 1) {
       const theta = rand(0, Math.PI * 2);
       const radius = Math.sqrt(random());
       const x = cluster.x + Math.cos(theta) * radius * cluster.rx + rand(-0.8, 0.8);
       const z = cluster.z + Math.sin(theta) * radius * cluster.rz + rand(-0.7, 0.7);
-      const r = rand(0.72, 1.65);
+      const r = rand(0.88, 1.9);
       const angle = rand(0, Math.PI * 2);
       const swatch = choose([0, 1, 2, 3, 4, 5, 6, 7]);
       pads.push({ id: pads.length, x, z, r, angle, swatch, seed: random(), cluster: c });
@@ -914,7 +995,7 @@ function makePadClusters() {
   const flowerDabs = [];
   const flowerCenters = [];
   for (const pad of pads) {
-    const leafDabs = Math.round(rand(11, 22));
+    const leafDabs = Math.round(rand(18, 34));
     for (let i = 0; i < leafDabs; i += 1) {
       const a = rand(0, Math.PI * 2);
       const rr = Math.sqrt(random()) * pad.r * 0.82;
@@ -925,8 +1006,8 @@ function makePadClusters() {
         x: pad.x + dx,
         y: 0.212 + rand(0, 0.018),
         z: pad.z + dz,
-        w: rand(0.32, 0.78) * pad.r,
-        h: rand(0.17, 0.36) * pad.r,
+        w: rand(0.38, 0.92) * pad.r,
+        h: rand(0.2, 0.42) * pad.r,
         angle: rand(-0.5, 0.5) + pad.angle,
         plane: 'ground',
         swatch,
@@ -937,13 +1018,13 @@ function makePadClusters() {
         localZ: dz,
       });
     }
-    if (random() < 0.255) {
+    if (random() < 0.39) {
       const fx = pad.x + rand(-0.26, 0.26) * pad.r;
       const fz = pad.z + rand(-0.26, 0.26) * pad.r;
       const flowerId = flowerCenters.length;
       const fr = rand(0.38, 0.72) * pad.r;
       flowerCenters.push({ x: fx, z: fz, padId: pad.id, r: fr, seed: random() });
-      const petalCount = Math.floor(rand(9, 15));
+      const petalCount = Math.floor(rand(12, 19));
       for (let p = 0; p < petalCount; p += 1) {
         const angle = Math.PI * 2 * p / petalCount + rand(-0.12, 0.12);
         const radial = fr * rand(0.43, 0.78);
@@ -959,8 +1040,8 @@ function makePadClusters() {
             x: fx + dx,
             y: 0.42 + rand(0.01, 0.12),
             z: fz + dz,
-            w: rand(0.34, 0.73) * pad.r,
-            h: rand(0.14, 0.27) * pad.r,
+            w: rand(0.42, 0.86) * pad.r,
+            h: rand(0.17, 0.34) * pad.r,
             angle: angle + rand(-0.2, 0.2),
             plane: 'ground',
             swatch,
@@ -1051,19 +1132,19 @@ function makeWillowCurtains() {
     { x: 59, z: -152, width: 33, depth: 13, top: 21 },
   ];
   for (const group of groups) {
-    const canopyCount = 620;
+    const canopyCount = 1120;
     for (let i = 0; i < canopyCount; i += 1) {
       const x = group.x + rand(-group.width / 2, group.width / 2);
       const z = group.z + rand(-group.depth / 2, group.depth / 2);
       const y = group.top + rand(-1.1, 2.6);
       items.push({ x, y, z, w: rand(0.75, 2.5), h: rand(0.28, 0.78), angle: rand(-0.34, 0.34), plane: 'ground', swatch: choose([0, 1, 2, 3, 4, 5, 6, 7]), tone: rand(0.78, 1.08), seed: random(), motion: 'sway', swayX: 0.04, swayY: 0.08, swayZ: 0.06, swayRate: 0.32 });
     }
-    const strandCount = Math.floor(group.width * 1.08);
+    const strandCount = Math.floor(group.width * 1.34);
     for (let strand = 0; strand < strandCount; strand += 1) {
       const x0 = group.x + rand(-group.width / 2, group.width / 2);
       const z0 = group.z + rand(-group.depth / 2, group.depth / 2);
       const length = rand(7.5, 17.2);
-      const step = rand(0.48, 0.82);
+      const step = rand(0.32, 0.62);
       const count = Math.floor(length / step);
       const seed = random();
       for (let j = 0; j < count; j += 1) {
@@ -1166,12 +1247,12 @@ function makeBanksAndFloweringEdges() {
   const banks = [];
   for (const side of [-1, 1]) {
     const plane = side < 0 ? 'sideLeft' : 'sideRight';
-    for (let z = -334; z <= 112; z += 1.22) {
-      for (let y = 0.7; y <= 21; y += 1.15) {
+    for (let z = -334; z <= 112; z += 0.76) {
+      for (let y = 0.7; y <= 21; y += 0.78) {
         if (random() < 0.19) continue;
         const pz = z + rand(-0.24, 0.24);
         const py = y + rand(-0.25, 0.25) + 1.2 * Math.sin(pz * 0.03 + side);
-        banks.push({ x: side * (83.7 + rand(-0.24, 0.24)), y: py, z: pz, w: rand(0.72, 1.85), h: rand(0.32, 1.1), angle: rand(-0.46, 0.46), plane, swatch: choose([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]), tone: rand(0.83, 1.13), seed: random() });
+        banks.push({ x: side * (83.7 + rand(-0.24, 0.24)), y: py, z: pz, w: rand(1.05, 2.6), h: rand(0.48, 1.42), angle: rand(-0.46, 0.46), plane, swatch: choose([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]), tone: rand(0.83, 1.13), seed: random() });
       }
     }
   }
@@ -1214,14 +1295,14 @@ function makePoplars() {
     const height = rand(34, 57);
     const width = rand(7.5, 13.5);
     centers.push({ x, z, height, width });
-    for (let j = 0; j < 580; j += 1) {
+    for (let j = 0; j < 1320; j += 1) {
       const y = rand(10, height);
       const taper = 0.22 + Math.sin((y / height) * Math.PI) * 0.82;
       const dx = rand(-width, width) * taper;
       const dz = rand(-2.9, 2.9);
-      items.push({ x: x + dx, y, z: z + dz, w: rand(0.66, 2.15), h: rand(0.32, 1.18), angle: rand(-0.42, 0.42), plane: 'vertical', swatch: choose([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]), tone: rand(0.77, 1.1), seed: random() });
+      items.push({ x: x + dx, y, z: z + dz, w: rand(0.92, 3.15), h: rand(0.5, 1.72), angle: rand(-0.42, 0.42), plane: 'vertical', swatch: choose([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]), tone: rand(0.77, 1.1), seed: random() });
     }
-    for (let j = 0; j < 74; j += 1) {
+    for (let j = 0; j < 148; j += 1) {
       const y = rand(1.5, height * 0.71);
       items.push({ x: x + rand(-0.75, 0.75), y, z: z + rand(-0.6, 0.6), w: rand(0.18, 0.5), h: rand(0.7, 1.7), angle: rand(-0.18, 0.18), plane: 'vertical', swatch: choose([0, 2, 5, 6, 9]), tone: rand(0.76, 1.02), seed: random() });
     }
@@ -1745,6 +1826,9 @@ function updateWorld(delta) {
 
   updateBoatAndCamera(delta);
   updatePadMotion(elapsed);
+  const twilight = mod(cycle, 5);
+  if (starsWaterCloud) starsWaterCloud.mesh.visible = depthRevealed && twilight >= 3.62;
+  if (starsSkyCloud) starsSkyCloud.mesh.visible = depthRevealed && twilight >= 4.08;
   transformUpdateTimer += delta;
   if (transformUpdateTimer >= 1 / 30) {
     updateDynamicClouds(elapsed, cycle);
@@ -1772,6 +1856,13 @@ function updateWorld(delta) {
       skyTone.r + (nextSky.r - skyTone.r) * phase,
       skyTone.g + (nextSky.g - skyTone.g) * phase,
       skyTone.b + (nextSky.b - skyTone.b) * phase,
+    );
+    const waterTone = paletteCache.water[Math.floor(cycle) % 5][0];
+    const nextWaterTone = paletteCache.water[(Math.floor(cycle) + 1) % 5][0];
+    waterUnderpaintMaterial.color.setRGB(
+      waterTone.r + (nextWaterTone.r - waterTone.r) * phase,
+      waterTone.g + (nextWaterTone.g - waterTone.g) * phase,
+      waterTone.b + (nextWaterTone.b - waterTone.b) * phase,
     );
     waterLOD.updateColors(cycle, elapsed);
     colorUpdateTimer = 0;
@@ -1943,7 +2034,7 @@ function initialize() {
     updateDynamicClouds(0, currentCycle());
     waterLOD.rebuild(camera.position, currentCycle(), 0, true);
     updateQuality('balanced');
-    setBrushSize(0.78);
+    setBrushSize(1.0);
     setupControls();
     onResize();
 
